@@ -7,6 +7,7 @@ export const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 export const MAX_CAPTION = 2200;
 export const MAX_HASHTAGS = 30;
 export const MAX_IMAGES = 10;
+export const MAX_COLLABORATORS = 3;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MIN_REEL_SECONDS = 3;
 export const MAX_REEL_SECONDS = 15 * 60;
@@ -55,6 +56,29 @@ export function validateCaption(text) {
   return problems;
 }
 
+/** Parse collaborators.txt text (usernames separated by newline / comma / space, no "@"). Returns { list, problems }. */
+export function parseCollaborators(text) {
+  const list = text.replace(/^\uFEFF/, '').split(/[\s,]+/).filter(Boolean);
+  const problems = [];
+  for (const u of list) {
+    if (u.startsWith('@')) problems.push(`collaborators: "${u}" must be written without "@"`);
+    else if (!/^[A-Za-z0-9._]{1,30}$/.test(u)) problems.push(`collaborators: "${u}" is not a valid Instagram username (letters, digits, "." and "_" only, max 30)`);
+  }
+  if (new Set(list.map((u) => u.toLowerCase())).size !== list.length) problems.push('collaborators: duplicate usernames');
+  if (list.length > MAX_COLLABORATORS) problems.push(`collaborators: ${list.length} usernames (max ${MAX_COLLABORATORS})`);
+  return { list, problems };
+}
+
+/** Optional collaborators.txt in a post folder. Missing file = no collaborators (unchanged behaviour). Pushes problems; returns the list. */
+function readCollaborators(dir, problems) {
+  const p = path.join(dir, 'collaborators.txt');
+  if (!fs.existsSync(p)) return [];
+  const { list, problems: cp } = parseCollaborators(fs.readFileSync(p, 'utf8'));
+  problems.push(...cp);
+  if (!list.length && !cp.length) problems.push('collaborators.txt exists but is empty (delete it or add usernames)');
+  return list;
+}
+
 export function isJpeg(buf) {
   return buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
 }
@@ -81,7 +105,8 @@ export function loadPost(dir) {
     caption = fs.readFileSync(capPath, 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n').trim();
     problems.push(...validateCaption(caption));
   }
-  return { kind: 'images', images, caption, problems };
+  const collaborators = readCollaborators(dir, problems);
+  return { kind: 'images', images, caption, collaborators, problems };
 }
 
 /** Build the post text from caption.md: "## キャプション" body + blank line + "## ハッシュタグ" body. */
@@ -130,7 +155,8 @@ function loadReel(dir, files) {
     if (buf.length > MAX_IMAGE_BYTES) problems.push(`cover.jpg is ${buf.length} bytes (max ${MAX_IMAGE_BYTES})`);
   }
   const caption = readCaption(dir, problems);
-  return { kind: 'reel', video: 'reel.mp4', cover: 'cover.jpg', images: [], caption, problems };
+  const collaborators = readCollaborators(dir, problems);
+  return { kind: 'reel', video: 'reel.mp4', cover: 'cover.jpg', images: [], caption, collaborators, problems };
 }
 
 /** Judge ffprobe JSON (-show_streams -show_format) against Instagram Reels requirements. Returns a list of problems. */

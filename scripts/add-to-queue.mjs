@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 // Local helper: convert a post folder (NN.png + caption.md) into queue/<datetime>_<slug>/ (NN.jpg + caption.txt).
 // A folder with reel.mp4 + cover.jpg + caption.md is queued as a reel (files are copied as-is; video is checked with ffprobe).
-// Usage: node scripts/add-to-queue.mjs <post-folder> <YYYY-MM-DD_HHMM (JST)> <ascii-slug>
+// Usage: node scripts/add-to-queue.mjs <post-folder> <YYYY-MM-DD_HHMM (JST)> <ascii-slug> [--collab=user1,user2]
+// Collab post: --collab=<usernames without @, max 3> (or a collaborators.txt in the post folder) is written to queue/<name>/collaborators.txt;
+// the invitee must accept the invitation in Instagram for it to become a collab post.
 // Converter: ImageMagick ("magick") if installed, otherwise PowerShell System.Drawing on Windows.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { parseFolderName, extractCaptionFromMarkdown, loadPost, probeVideo, checkVideoInfo } from './lib.mjs';
+import { parseCollaborators, parseFolderName, extractCaptionFromMarkdown, loadPost, probeVideo, checkVideoInfo } from './lib.mjs';
 
-const [src, when, slug] = process.argv.slice(2);
-if (!src || !when || !slug) { console.error('Usage: node scripts/add-to-queue.mjs <post-folder> <YYYY-MM-DD_HHMM> <slug>'); process.exit(1); }
+const argv = process.argv.slice(2);
+const collabOpt = (argv.find((a) => a.startsWith('--collab=')) || '').slice(9);
+const [src, when, slug] = argv.filter((a) => !a.startsWith('--'));
+if (!src || !when || !slug) { console.error('Usage: node scripts/add-to-queue.mjs <post-folder> <YYYY-MM-DD_HHMM> <slug> [--collab=user1,user2]'); process.exit(1); }
 const name = `${when}_${slug}`;
 if (!parseFolderName(name)) { console.error(`Invalid folder name "${name}". Use YYYY-MM-DD_HHMM (JST) and an ASCII slug.`); process.exit(1); }
 
@@ -56,6 +60,10 @@ for (const f of pngs) {
   }
   console.log(`converted ${f} -> ${path.relative('.', out)}`);
 }
+const collabSrc = path.join(src, 'collaborators.txt');
+const collabText = collabOpt || (fs.existsSync(collabSrc) ? fs.readFileSync(collabSrc, 'utf8') : '');
+const collabList = parseCollaborators(collabText).list;
+if (collabList.length) { fs.writeFileSync(path.join(dest, 'collaborators.txt'), collabList.join('\n') + '\n'); console.log(`collaborators: ${collabList.map((u) => '@' + u).join(', ')}`); }
 fs.writeFileSync(path.join(dest, 'caption.txt'), caption.replace(/\r\n/g, '\n').trim() + '\n');
 
 const { problems } = loadPost(dest);

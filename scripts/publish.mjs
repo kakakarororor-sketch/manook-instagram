@@ -78,7 +78,7 @@ async function main() {
   console.log(`Due: ${due.length} post(s). Processing oldest: ${target.name}${due.length > 1 ? ` (${due.length - 1} more waiting)` : ''}`);
 
   const dir = path.join(QUEUE, target.name);
-  const { kind, images, video, cover, caption, problems } = loadPost(dir);
+  const { kind, images, video, cover, caption, collaborators, problems } = loadPost(dir);
   if (problems.length) fail(`Validation failed for ${target.name}:\n - ${problems.join('\n - ')}`);
 
   const sha = commitSha();
@@ -95,12 +95,17 @@ async function main() {
     console.log(`Images (${images.length}): ${images.join(', ')}`);
   }
   console.log(`Caption: ${[...caption].length} chars`);
+  if (collaborators.length) console.log(`Collaborators: ${collaborators.map((u) => '@' + u).join(', ')} (the invitee must accept to become a collab post)`);
 
   if (CHECK_URLS) for (const [i, u] of urls.entries()) await checkUrl(u, isReel && i === 0 ? 'video' : 'image');
+
+  // Only set when requested; posts without collaborators send exactly the same params as before. Carousel: parent container only.
+  const collab = collaborators.length ? { collaborators: JSON.stringify(collaborators) } : {};
 
   if (DRY) {
     console.log(`[dry-run] Would post as ${isReel ? 'reel (REELS, share_to_feed)' : images.length === 1 ? 'single image' : `carousel of ${images.length}`} to @${EXPECTED_USERNAME}:`);
     urls.forEach((u) => console.log(`  ${u}`));
+    if (collaborators.length) console.log(`[dry-run] collaborators param: ${collab.collaborators}`);
     console.log('[dry-run] Validation OK. No Instagram API calls were made.');
     return;
   }
@@ -112,10 +117,10 @@ async function main() {
 
   let creationId;
   if (isReel) {
-    creationId = (await api('POST', `${igId}/media`, { media_type: 'REELS', video_url: urls[0], cover_url: urls[1], caption, share_to_feed: 'true' })).id;
+    creationId = (await api('POST', `${igId}/media`, { media_type: 'REELS', video_url: urls[0], cover_url: urls[1], caption, share_to_feed: 'true', ...collab })).id;
     await waitFinished(creationId, 'Reel', VIDEO_POLL_TIMEOUT_MS);
   } else if (urls.length === 1) {
-    creationId = (await api('POST', `${igId}/media`, { image_url: urls[0], caption })).id;
+    creationId = (await api('POST', `${igId}/media`, { image_url: urls[0], caption, ...collab })).id;
   } else {
     const children = [];
     for (const u of urls) {
@@ -123,7 +128,7 @@ async function main() {
       children.push(c.id);
     }
     for (const c of children) await waitFinished(c, 'Carousel item');
-    creationId = (await api('POST', `${igId}/media`, { media_type: 'CAROUSEL', children: children.join(','), caption })).id;
+    creationId = (await api('POST', `${igId}/media`, { media_type: 'CAROUSEL', children: children.join(','), caption, ...collab })).id;
   }
   if (!isReel) await waitFinished(creationId, 'Post');
   const published = await api('POST', `${igId}/media_publish`, { creation_id: creationId });
@@ -141,6 +146,7 @@ async function main() {
   fs.writeFileSync(path.join(dest, 'result.json'), JSON.stringify({
     media_id: mediaId, permalink, published_at: new Date().toISOString(), scheduled_for_jst: target.name.slice(0, 15),
     ...(isReel ? { media_type: 'REELS' } : { image_count: images.length }),
+    ...(collaborators.length ? { collaborators } : {}),
   }, null, 2) + '\n');
   console.log(`Moved to posted/${target.name}. Permalink: ${permalink}`);
 }

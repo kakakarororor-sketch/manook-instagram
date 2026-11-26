@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseFolderName, selectDue, validateCaption, countHashtags, loadPost, extractCaptionFromMarkdown, checkVideoInfo } from './lib.mjs';
+import { parseFolderName, selectDue, validateCaption, countHashtags, loadPost, extractCaptionFromMarkdown, checkVideoInfo, parseCollaborators } from './lib.mjs';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 0xff, 0xd9]);
 
@@ -128,4 +128,30 @@ test('checkVideoInfo rejects wrong codec, pixel format, aspect, duration, fps, a
   const a = goodProbe(); a.streams.push({ codec_type: 'audio', codec_name: 'mp3' });
   assert.match(checkVideoInfo(a).join('\n'), /audio codec/);
   assert.match(checkVideoInfo({ streams: [] })[0], /no video stream/);
+});
+
+// ---- collaborators ----
+test('parseCollaborators accepts usernames separated by newline/comma/space', () => {
+  assert.deepEqual(parseCollaborators('kaito___0820__\nfoo.bar, baz_1').list, ['kaito___0820__', 'foo.bar', 'baz_1']);
+  assert.deepEqual(parseCollaborators('kaito___0820__\n').problems, []);
+});
+
+test('parseCollaborators rejects @, bad chars, duplicates, more than 3', () => {
+  assert.match(parseCollaborators('@kaito').problems.join(), /without "@"/);
+  assert.match(parseCollaborators('bad-name').problems.join(), /not a valid/);
+  assert.match(parseCollaborators('a b a').problems.join(), /duplicate/);
+  assert.match(parseCollaborators('a b c d').problems.join(), /max 3/);
+});
+
+test('loadPost: no collaborators.txt = empty list; reel and images read collaborators.txt', () => {
+  assert.deepEqual(loadPost(reelDir({ 'reel.mp4': MP4, 'cover.jpg': JPEG, 'caption.txt': 'hi' })).collaborators, []);
+  const r = loadPost(reelDir({ 'reel.mp4': MP4, 'cover.jpg': JPEG, 'caption.txt': 'hi', 'collaborators.txt': 'kaito___0820__\n' }));
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.collaborators, ['kaito___0820__']);
+  const { mk } = fixture();
+  const d = mk('2026-11-05_1900_collab', 2, 'x');
+  fs.writeFileSync(path.join(d, 'collaborators.txt'), '@bad');
+  assert.match(loadPost(d).problems.join(), /without "@"/);
+  fs.writeFileSync(path.join(d, 'collaborators.txt'), '');
+  assert.match(loadPost(d).problems.join(), /empty/);
 });
